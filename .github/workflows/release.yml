@@ -1,0 +1,49 @@
+# Builds ec-login.zip and attaches it to each published release.
+# WordPress sites download this zip through the plugin's GitHub updater.
+# Can also be run by hand (Actions → Build release zip → Run workflow) to rebuild an existing tag.
+name: Build release zip
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to rebuild (e.g. v1.0.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check version matches tag
+        run: |
+          WANT="${TAG#v}"
+          HEADER=$(grep -m1 -E "^\s*\*\s*Version:" ec-login.php | sed -E 's/.*Version:\s*//' | tr -d '[:space:]')
+          CONST=$(grep -m1 "ECLOGIN_VERSION'" ec-login.php | sed -E "s/.*'ECLOGIN_VERSION',\s*'([^']+)'.*/\1/")
+          echo "tag=$WANT header=$HEADER const=$CONST"
+          if [ "$WANT" != "$HEADER" ] || [ "$WANT" != "$CONST" ]; then
+            echo "::error::Tag $TAG must match the plugin header Version ($HEADER) and ECLOGIN_VERSION ($CONST)."
+            exit 1
+          fi
+
+      - name: Build zip
+        run: |
+          mkdir -p build/ec-login
+          rsync -a --exclude-from=.distignore ./ build/ec-login/
+          cd build && zip -qr ec-login.zip ec-login
+          unzip -l ec-login.zip
+
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" build/ec-login.zip --clobber
